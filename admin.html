@@ -1124,7 +1124,7 @@ function dragSort(host, sel, key, arr, done){
 /* ---------- photo slots: Image 1 = cover, 2 to 4 = gallery (more slots appear when needed) ---------- */
 var uploading = 0, UPLOADS = [], UP_RUN = false, UP_TICK = null, SLOT_MIN = 4;
 var SLOT_HINT = ["Front view, shown on the store card", "Side or angle view", "Back, top or inside", "Close-up of a detail"];
-var STAGE_TEXT = { read:"Reading the photo…", cut:"Removing the background with BiRefNet on this laptop… usually 30 to 90 s (longer when other photos are queued)", cutcld:"Removing the background with Cloudinary AI… usually 5 to 20 s", cutlocal:"Removing the background…", enhance:"Enhancing light and sharpness…", frame:"Fitting to the store frame…", upload:"Uploading to photo storage…" };
+var STAGE_TEXT = { read:"Reading the photo…", find:"Finding the product in the photo (Gemini)…", cut:"Removing the background with BiRefNet on this laptop… usually 30 to 90 s (longer when other photos are queued)", cutcld:"Removing the background with Cloudinary AI… usually 5 to 20 s", cutlocal:"Removing the background…", enhance:"Enhancing light and sharpness…", frame:"Fitting to the store frame…", upload:"Uploading to photo storage…" };
 function upStageText(u){ var s = Math.round((Date.now() - u.t0)/1000); return (STAGE_TEXT[u.stage] || "Working…") + " " + Math.floor(s/60) + ":" + ("0" + s%60).slice(-2); }
 function upTick(){
   $$("#media .mi.up").forEach(function(el){ var u = UPLOADS.filter(function(x){ return x.key === el.dataset.up; })[0], s = el.querySelector(".upstage"); if (u && s) s.textContent = upStageText(u); });
@@ -1409,12 +1409,23 @@ function prep(file, opts){
       return out(img, false, { failed: auto, box: r && r.plain > .5 ? r.box : null });   /* the mask also says where the product is */
     };
     if (!auto || typeof window.SSS_REMOVE_BG !== "function") return builtin().then(done);
-    say("cut");
-    return Promise.resolve(window.SSS_REMOVE_BG(file, { signal: opts.signal, onEngine: function(n){ say(n === "cloudinary" ? "cutcld" : "cut"); } })).then(function(b){
+    return findProductBox(file, opts.signal, say).then(function(box){
+      if (cancelled()) throw {code:"cancelled"};
+      say("cut");
+      return window.SSS_REMOVE_BG(file, { box: box, signal: opts.signal, onEngine: function(n){ say(n === "cloudinary" ? "cutcld" : "cut"); } });
+    }).then(function(b){
       if (!(b && b.size)) throw 0;
       return loadImg(b).then(function(o2){ return out(o2.img, true, {removed:true}).then(function(x){ URL.revokeObjectURL(o2.url); return x; }); });
     }).catch(function(e){ if (e && e.code === "cancelled") throw e; return builtin(); }).then(done);
   }, function(){ return {blob:file, cut:false}; });
+}
+/* Ask Gemini where the product is, so the AI worker cuts out only the product (not the book, glass, bed or hand
+   around it). Returns [ymin,xmin,ymax,xmax] (0-1000) or null; never fails: without a box the whole photo is used. */
+function findProductBox(file, signal, say){
+  if (!cap.ai || !window.SSS_AI_PHOTO || file.size > 4500000) return Promise.resolve(null);
+  if (say) say("find");
+  return aigTimeout(cap.ai.json(AIG_DETECT_PROMPT, { images:[file], schema:AIG_DETECT_SCHEMA, signal:signal }), 45000)
+    .then(function(o){ return o && o.found && aigIsBox(o.box_2d) ? o.box_2d : null; }, function(){ return null; });
 }
 function uploadOne(file, opts){
   opts = opts || {};

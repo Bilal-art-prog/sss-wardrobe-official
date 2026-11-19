@@ -349,7 +349,17 @@
     /* o: { signal, onEngine("cloudinary" | "worker") } */
     window.SSS_REMOVE_BG = function (file, o) {
       var signal = o && o.signal, engine = (o && o.onEngine) || function () {};
+      var box = o && o.box;
       return shrink(file, BG_MAX).then(function (small) {
+        /* we know where the product is: BiRefNet on the laptop cuts out only that, so it goes first */
+        if (box && window.SSS_AI_PHOTO) {
+          engine("worker");
+          return window.SSS_AI_PHOTO.cutout(small, { box: box, signal: signal }).then(function (r) { return r.cutout; }, function (e) {
+            if ((e && e.code === "cancelled") || CLD_BG_OFF) throw e;
+            engine("cloudinary");
+            return cloudinaryCutout(small, signal);
+          });
+        }
         if (!CLD_BG_OFF) engine("cloudinary");
         return cloudinaryCutout(small, signal).catch(function (e) {
           if ((e && e.code === "cancelled") || !window.SSS_AI_PHOTO) throw e;
