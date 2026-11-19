@@ -10,9 +10,12 @@ firebase-debug*.log
 firestore-debug*.log
 .claude
 .local-data
-ai-worker/.venv
+ai-worker
 ai-worker/models
 ai-worker/bin
 ai-worker/vendor
 ai-worker/output
 test-photos
+
+__pycache__
+*.pyc
