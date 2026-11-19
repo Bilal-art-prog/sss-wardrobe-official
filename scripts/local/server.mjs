@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
-import aiHandler, { AiError, geminiGenerate, geminiKeys, keyStatus } from "../../api/ai.js";
+import aiHandler, { AiError, aiGenerate, geminiKeys, keyStatus } from "../../api/ai.js";
 import mediaHandler, { createMediaHandler, cloudinaryConfig, cloudinaryAccounts, accountForId, deliveryUrl } from "../../api/media.js";
 
 const FIREBASE_MODE = process.argv.includes("--firebase");
@@ -475,7 +475,7 @@ function loadEnvLocal() {
 /* Gemini settings for the AI: every GEMINI_* value. Keys set in the shell (e.g. fake keys for a test) replace the
    keys in .env.local completely, so real keys are never sent to a test server. */
 const AI_ENV = (() => {
-  const file = loadEnvLocal(), pick = src => Object.fromEntries(Object.entries(src).filter(([k, v]) => /^GEMINI_/.test(k) && v));
+  const file = loadEnvLocal(), pick = src => Object.fromEntries(Object.entries(src).filter(([k, v]) => /^(GEMINI_|GROQ_)/.test(k) && v));
   const fromFile = pick(file), fromShell = pick(process.env);
   const shellHasKeys = Object.keys(fromShell).some(k => /^GEMINI_API_KEY/.test(k));
   const base = shellHasKeys ? Object.fromEntries(Object.entries(fromFile).filter(([k]) => !/^GEMINI_API_KEY/.test(k))) : fromFile;
@@ -523,7 +523,7 @@ function serveMedia(req, res, kind, id) {
 if (FIREBASE_MODE) {
   /* api/ai.js reads its settings from process.env, like on Vercel */
   const env = loadEnvLocal();
-  for (const k of Object.keys(env)) if ((/^GEMINI_/.test(k) || k === "ADMIN_EMAILS" || k === "FIREBASE_SERVICE_ACCOUNT") && !process.env[k] && env[k]) process.env[k] = env[k];
+  for (const k of Object.keys(env)) if ((/^(GEMINI_|GROQ_)/.test(k) || k === "ADMIN_EMAILS" || k === "FIREBASE_SERVICE_ACCOUNT") && !process.env[k] && env[k]) process.env[k] = env[k];
 }
 const BUCKET = (/storageBucket:\s*"([^"]+)"/.exec(readFileSync(join(ROOT, "firebase-config.js"), "utf8")) || [])[1] || "";
 
@@ -577,7 +577,7 @@ async function handleAi(req, res) {
     return sendJson(res, 400, { code: "invalid_request", message: "The request was not valid JSON" });
   }
   try {
-    return sendJson(res, 200, await geminiGenerate(body, AI_ENV));
+    return sendJson(res, 200, await aiGenerate(body, AI_ENV));
   } catch (e) {
     if (e instanceof AiError) return sendJson(res, e.status, { code: e.code, message: e.message, ...(e.ai ? { ai: e.ai } : {}) });
     throw e;

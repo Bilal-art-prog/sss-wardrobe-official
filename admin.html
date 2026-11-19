@@ -198,7 +198,7 @@ textarea.in{height:auto;padding:12px 14px;resize:vertical;min-height:96px}
 .drop svg{width:30px;height:30px;color:var(--gold)}
 .drop b{font-weight:600}
 .drop small{color:var(--muted)}
-.media{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px;margin-top:14px}
+.media{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
 .mi{position:relative;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--raise);display:grid;cursor:grab;transition:transform .3s var(--ease),box-shadow .3s,opacity .3s;animation:in .35s var(--ease)}
 .mi:hover{box-shadow:var(--shadow)}
 .mi.dragging{opacity:.4}
@@ -244,7 +244,12 @@ textarea.in{height:auto;padding:12px 14px;resize:vertical;min-height:96px}
 .bgnote{position:absolute;left:12px;bottom:12px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.9)}
 .bgnote.ok{color:var(--ok)}.bgnote.warn{color:var(--warn)}
 .pv-media.cut img{object-fit:contain;padding:22% 14% 16%;filter:drop-shadow(0 14px 10px rgba(0,0,0,.3))}
-.mi .bar{display:flex;gap:4px;align-items:center;padding:6px;background:var(--panel)}
+.mi .bar{display:flex;flex-wrap:wrap;gap:2px;align-items:center;padding:6px;background:var(--panel);min-width:0}
+.mi .bar select{min-width:0;width:100%}
+.mi .bar .iconbtn{width:30px;height:30px}
+.mi .mdel{position:absolute;right:8px;top:38px;z-index:2;width:32px;height:32px;border-radius:50%;border:none;background:rgba(255,255,255,.92);color:var(--bad);display:grid;place-items:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18);transition:background .2s,color .2s}
+.mi .mdel:hover{background:var(--bad);color:#fff}
+.mi .mdel svg{width:16px;height:16px}
 .mi select{flex:1;min-width:0;height:28px;border:1px solid var(--line);border-radius:8px;font-size:12px;background:#fffdf9}
 .mi .cover{position:absolute;top:8px;left:8px;background:var(--grad);color:#fff;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border-radius:999px}
 .mi .pos{position:absolute;top:8px;right:8px;background:rgba(30,24,17,.7);color:#fff;font-size:11px;font-weight:600;height:22px;padding:0 8px;border-radius:999px;display:grid;place-items:center;z-index:1}
@@ -906,6 +911,7 @@ function viewEditor(hashSku){
 
     '<section class="card sec"><h2><span class="n">4</span>Photos &amp; video</h2><p class="sub">Four slots: <b>Image 1 is the cover</b> on the store card, Images 2 to 4 are the gallery. Add a photo to a slot, or drop several and they fill the next empty slots. Reorder with the arrows, ★ or by dragging. Tag a photo with a colour so it shows when that swatch is picked.</p><p class="sub" style="margin-top:-8px;padding:10px 12px;border-radius:12px;background:#fbf3e7;color:var(--text)"><b>Tip:</b> any photo works. With the switch on, the background is removed and the product is placed on the SSS stage. PNG cut-outs are used as they are. If a background is too busy, the photo stays as it is (fitted to the frame) and you can tap the wand to adjust.</p>' +
       (cap.assets ? '<div id="storeWarn"></div><label class="switchrow"><input type="checkbox" id="autoBg"'+(AUTO_BG?" checked":"")+'><span class="tg"></span><span><b>Remove background automatically</b><small>Product is placed on the SSS stage: cream arch, plinth and shadow. Best on a plain background.</small><small id="bgWorker" style="display:block;margin-top:4px"></small></span></label>' +
+        '<label class="switchrow"><input type="checkbox" id="autoStudio"'+(AUTO_STUDIO?" checked":"")+'><span class="tg"></span><span><b>Gemini studio photo (high quality)</b><small>Before the background is removed, Gemini redraws the photo as a clean studio shot: only the product (and its box, if it sits on one), sharp and evenly lit. Uses the Gemini keys; if they cannot make photos, BiRefNet removal is used.</small></span></label>' +
         '<label class="switchrow"><input type="checkbox" id="autoEnh"'+(AUTO_ENH?" checked":"")+'><span class="tg"></span><span><b>Enhance photos automatically</b><small>Light, contrast and sharpness are improved gently; colours and texture stay true to the product. Every photo is fitted to the store\'s 4:5 frame; cut-outs keep their transparent background.</small></span></label>' +
         '<label class="drop" id="drop">'+IC.up+'<b>Drop photos here or tap to choose</b><small>JPG, PNG or WebP · up to 10 MB each · they fill the next empty slots in order</small><input type="file" id="e-files" accept="image/jpeg,image/png,image/webp" multiple></label>' : '<p class="hint" style="color:var(--bad)">Uploading is not available in this view. Sign in as a store admin and try again.</p>') +
       '<div class="media" id="media"></div>' +
@@ -981,6 +987,7 @@ function bindEditor(isNew){
   v("addFeat").onclick = function(){ ED.features.push(""); renderFeats(); var ins = $$("#feats input"); ins[ins.length-1].focus(); };
   if (cap.assets){
     v("autoBg").onchange = function(){ AUTO_BG = this.checked; store("sss-auto-bg", AUTO_BG); };
+    v("autoStudio").onchange = function(){ AUTO_STUDIO = this.checked; store("sss-auto-studio", AUTO_STUDIO); if (this.checked) STUDIO_OFF = false; };
     v("autoEnh").onchange = function(){ AUTO_ENH = this.checked; store("sss-auto-enh", AUTO_ENH); };
     var drop = v("drop");
     ["dragenter","dragover"].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add("over"); }); });
@@ -1122,9 +1129,9 @@ function dragSort(host, sel, key, arr, done){
   });
 }
 /* ---------- photo slots: Image 1 = cover, 2 to 4 = gallery (more slots appear when needed) ---------- */
-var uploading = 0, UPLOADS = [], UP_RUN = false, UP_TICK = null, SLOT_MIN = 4;
+var uploading = 0, UPLOADS = [], UP_RUN = false, UP_TICK = null, SLOT_MIN = 3, MAX_PHOTOS = 3;
 var SLOT_HINT = ["Front view, shown on the store card", "Side or angle view", "Back, top or inside", "Close-up of a detail"];
-var STAGE_TEXT = { read:"Reading the photo…", find:"Finding the product in the photo (Gemini)…", cut:"Removing the background with BiRefNet on this laptop… usually 30 to 90 s (longer when other photos are queued)", cutcld:"Removing the background with Cloudinary AI… usually 5 to 20 s", cutlocal:"Removing the background…", enhance:"Enhancing light and sharpness…", frame:"Fitting to the store frame…", upload:"Uploading to photo storage…" };
+var STAGE_TEXT = { read:"Reading the photo…", studio:"Gemini is making a clean studio photo (product only, enhanced)… usually 10 to 30 s", find:"Finding the product in the photo (Gemini)…", cut:"Removing the background with BiRefNet on this laptop… usually 30 to 90 s (longer when other photos are queued)", cutcld:"Removing the background with Cloudinary AI… usually 5 to 20 s", cutlocal:"Removing the background…", enhance:"Enhancing light and sharpness…", frame:"Fitting to the store frame…", upload:"Uploading to photo storage…" };
 function upStageText(u){ var s = Math.round((Date.now() - u.t0)/1000); return (STAGE_TEXT[u.stage] || "Working…") + " " + Math.floor(s/60) + ":" + ("0" + s%60).slice(-2); }
 function upTick(){
   $$("#media .mi.up").forEach(function(el){ var u = UPLOADS.filter(function(x){ return x.key === el.dataset.up; })[0], s = el.querySelector(".upstage"); if (u && s) s.textContent = upStageText(u); });
@@ -1137,13 +1144,13 @@ function renderMedia(){
   for (var i=0;i<n;i++){
     var im = ED.images[i];
     if (im){
-      html += '<div class="mi'+(im.cut?" cutimg":"")+'" draggable="true" data-mi="'+i+'">'+(i===0?'<span class="cover">Cover</span>':'')+'<span class="pos">Image '+(i+1)+'</span><div class="mimg"><img src="'+blob(im.id)+'" alt="Image '+(i+1)+'"></div>' +
+      html += '<div class="mi'+(im.cut?" cutimg":"")+'" draggable="true" data-mi="'+i+'">'+(i===0?'<span class="cover">Cover</span>':'')+'<span class="pos">Image '+(i+1)+'</span><div class="mimg"><img src="'+blob(im.id)+'" alt="Image '+(i+1)+'"></div><button type="button" class="mdel" data-rmi="'+i+'" title="Delete this photo" aria-label="Delete image '+(i+1)+'">'+IC.trash+'</button>' +
         '<label class="stagetog" title="Place this cut-out on the SSS stage"><input type="checkbox" data-cut="'+i+'"'+(im.cut?" checked":"")+'> On SSS stage</label>' +
         '<div class="bar"><select data-mc="'+i+'" aria-label="Colour for image '+(i+1)+'">'+opts(im.color)+'</select></div>' +
         '<div class="bar"><button type="button" class="iconbtn mv" data-mv="'+i+':-1" title="Move earlier" aria-label="Move earlier"'+(i?"":" disabled")+'>‹</button><button type="button" class="iconbtn mv" data-mv="'+i+':1" title="Move later" aria-label="Move later"'+(i<last?"":" disabled")+'>›</button>' +
         (i?'<button type="button" class="iconbtn" data-cov="'+i+'" title="Make this the cover (Image 1)" aria-label="Make cover">★</button>':'') +
         (ORIG[im.id]?'<button type="button" class="iconbtn" data-adj="'+i+'" title="Adjust background" aria-label="Adjust background"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20 15 9M14 4v2M14 10v2M18 6h2M10 6h2M17.5 2.5l1 1M10.5 2.5l-1 1"/></svg></button>':'') +
-        '<span style="flex:1"></span><button type="button" class="iconbtn bad" data-rmi="'+i+'" aria-label="Remove image '+(i+1)+'">'+IC.x+'</button></div></div>';
+        '</div></div>';
     } else if (ui < UPLOADS.length){
       var u = UPLOADS[ui++];
       html += '<div class="mi up" data-up="'+u.key+'" role="status"><span class="pos">Image '+(i+1)+'</span><b class="upname" title="'+esc(u.name)+'">'+esc(u.name)+'</b><span class="upstage">'+esc(u.started ? upStageText(u) : "Waiting for the photo before it…")+'</span><span class="prog"><b></b></span><button type="button" class="btn sm ghost" data-upx="'+u.key+'">Cancel</button></div>';
@@ -1161,7 +1168,7 @@ function renderMedia(){
     var r = e.target.closest("[data-rmi]"), c = e.target.closest("[data-cov]"), aj = e.target.closest("[data-adj]"), mv = e.target.closest("[data-mv]"), ux = e.target.closest("[data-upx]");
     if (aj){ openAdjust(+aj.dataset.adj); return; }
     if (ux){ cancelUpload(ux.dataset.upx); return; }
-    if (r){ ED.images.splice(+r.dataset.rmi,1); renderMedia(); edUpdate(); }
+    if (r){ ED.images.splice(+r.dataset.rmi,1); renderMedia(); edUpdate(); toast("Photo deleted"); return; }
     if (c){ var it = ED.images.splice(+c.dataset.cov,1)[0]; ED.images.unshift(it); renderMedia(); edUpdate(); toast("Image 1 is now the cover"); }
     if (mv){ var p = mv.dataset.mv.split(":"), from = +p[0], to = from + (+p[1]); if (to >= 0 && to < ED.images.length){ var x = ED.images.splice(from,1)[0]; ED.images.splice(to,0,x); renderMedia(); edUpdate(); } }
   };
@@ -1294,6 +1301,7 @@ function removeBg(img, tol){
 function canvasBlob(c){ return new Promise(function(res){ c.toBlob(function(b){ if (b && b.type === "image/webp") return res(b); c.toBlob(function(p){ res(p); }, "image/png"); }, "image/webp", .92); }); }
 
 var AUTO_BG = store("sss-auto-bg"); if (AUTO_BG == null) AUTO_BG = true;
+var AUTO_STUDIO = store("sss-auto-studio"); if (AUTO_STUDIO == null) AUTO_STUDIO = true;
 var ORIG = {};
 function loadImg(file){ return new Promise(function(res, rej){ var url = URL.createObjectURL(file), img = new Image(); img.onload = function(){ res({img:img, url:url}); }; img.onerror = function(){ URL.revokeObjectURL(url); rej(); }; img.src = url; }); }
 function isTransparent(img){
@@ -1408,7 +1416,27 @@ function prep(file, opts){
       if (auto && r && r.good) return out(r.canvas, true, {removed:true});
       return out(img, false, { failed: auto, box: r && r.plain > .5 ? r.box : null });   /* the mask also says where the product is */
     };
-    if (!auto || typeof window.SSS_REMOVE_BG !== "function") return builtin().then(done);
+    if (!auto) return builtin().then(done);
+    /* 1. Gemini studio photo: the product alone (with its box, if it sits on one) on white, enhanced; then cut out */
+    return studioPhoto(file, opts.signal, say).then(function(st){
+      if (!st) return classic();
+      return loadImg(st).then(function(o3){
+        var plain = function(){ var r = null; try { r = removeBg(o3.img, 30); } catch(e){} return r && r.frac > .03 ? r.canvas : null; };
+        say("cut");
+        var cutP = typeof window.SSS_REMOVE_BG === "function"
+          ? Promise.resolve(window.SSS_REMOVE_BG(new File([st], "studio.png", {type:st.type || "image/png"}), { signal: opts.signal, onEngine: function(n){ say(n === "cloudinary" ? "cutcld" : "cut"); } }))
+              .then(function(b){ if (!(b && b.size)) throw 0; return loadImg(b).then(function(o4){ return o4.img; }); })
+              .catch(function(e){ if (e && e.code === "cancelled") throw e; return plain(); })
+          : Promise.resolve(plain());
+        return cutP.then(function(c){
+          URL.revokeObjectURL(o3.url);
+          return c ? out(c, true, {removed:true, studio:true}) : out(o3.img, false, {studio:true});
+        });
+      });
+    }).then(done, function(e){ URL.revokeObjectURL(o.url); throw e; });
+    /* 2. otherwise: Gemini finds the product, BiRefNet (or Cloudinary) cuts out only that */
+    function classic(){
+    if (typeof window.SSS_REMOVE_BG !== "function") return builtin();
     return findProductBox(file, opts.signal, say).then(function(box){
       if (cancelled()) throw {code:"cancelled"};
       say("cut");
@@ -1416,8 +1444,30 @@ function prep(file, opts){
     }).then(function(b){
       if (!(b && b.size)) throw 0;
       return loadImg(b).then(function(o2){ return out(o2.img, true, {removed:true}).then(function(x){ URL.revokeObjectURL(o2.url); return x; }); });
-    }).catch(function(e){ if (e && e.code === "cancelled") throw e; return builtin(); }).then(done);
+    }).catch(function(e){ if (e && e.code === "cancelled") throw e; return builtin(); });
+    }
   }, function(){ return {blob:file, cut:false}; });
+}
+/* Gemini image model: a clean, enhanced studio photo of the product on white. Resolves to a Blob, or null when it is
+   not available (then the classic cut-out is used). Turned off for this session after the first quota refusal. */
+var STUDIO_OFF = false;
+var STUDIO_PROMPT = "Turn this photo into a clean, high-quality e-commerce product photo of the product being sold (a bag, cap, belt, wallet or accessory).\n" +
+  "- Keep the product EXACTLY as it is: same shape, size, colours, material, texture, pattern, logos, stitching, hardware and straps. Do not redesign, restyle or add anything to it.\n" +
+  "- If the product sits on, in or next to its packaging box, keep the box too, exactly as it is.\n" +
+  "- Remove everything else: hands, fingers, arms, people, books, glasses, bedsheets, furniture and other props. Where a hand or prop covered part of the product, restore that part naturally.\n" +
+  "- Place the product (and its box, if kept) centred on a pure white (#FFFFFF) seamless background, whole and uncropped, with some empty space around it. No shadow, no reflection, no text, no watermark.\n" +
+  "- Improve the photo quality: even soft studio lighting, true colours, sharp focus, fine material detail, no noise or blur.";
+function studioPhoto(file, signal, say){
+  if (STUDIO_OFF || !AUTO_STUDIO || !cap.ai || typeof cap.ai.studio !== "function") return Promise.resolve(null);
+  say("studio");
+  return aigTimeout(cap.ai.studio(file, STUDIO_PROMPT, { signal:signal }), 120000).then(function(b){ return b && b.size ? b : null; }, function(e){
+    if (e && e.code === "cancelled") throw e;
+    if (e && /image_unavailable|quota_exhausted|rate_limited|not_granted|key_invalid/.test(e.code || "")){
+      STUDIO_OFF = true;
+      toast("Gemini studio photos are not available on your keys (" + (e.code === "image_unavailable" ? "the free plan allows 0 image edits; turn on billing for one Google project" : e.code) + "). Using BiRefNet background removal instead.", true);
+    }
+    return null;
+  });
 }
 /* Ask Gemini where the product is, so the AI worker cuts out only the product (not the book, glass, bed or hand
    around it). Returns [ymin,xmin,ymax,xmax] (0-1000) or null; never fails: without a box the whole photo is used. */
@@ -1486,6 +1536,9 @@ function uploadImages(files, slot){
   if (STORAGE_OK === false){ toast(STORAGE_MSG, true); renderStorageWarn(); return; }
   var big = files.filter(function(f){ return f.size > 10*1024*1024; }); if (big.length) toast(big.length+" photo(s) are over 10 MB and were skipped. Export them smaller (phone photos are usually 2 to 6 MB).", true);
   files = files.filter(function(f){ return f.size <= 10*1024*1024; });
+  var room = MAX_PHOTOS - ED.images.length - UPLOADS.length;
+  if (room <= 0){ toast("A product can have up to " + MAX_PHOTOS + " photos. Delete one (the bin on the photo) to add another.", true); return; }
+  if (files.length > room){ toast("Only " + room + " more photo" + (room === 1 ? "" : "s") + " fit (up to " + MAX_PHOTOS + " per product). The first " + room + " were added.", true); files = files.slice(0, room); }
   files.forEach(function(f, k){ UPLOADS.push({ key:"u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name:f.name, file:f, slot: slot == null ? null : slot + k, stage:"read", t0:Date.now(), started:false, ctl:new AbortController() }); });
   uploading = UPLOADS.length; renderMedia(); edUpdate();
   if (!UP_RUN) upPump();
@@ -1872,12 +1925,13 @@ function exportExcel(){
    Original photos are never changed: every cut-out, enhancement or touch-up is a new file. */
 var AIG = null, AIG_LIVE = {}, AIG_FILES = {}, AIG_QUEUE = [], AIG_RUN = null, AIG_JOBS = {}, aigListening = false, AIG_MODE = "one";
 var AIG_STAGES = [["save","Save the original photos"],["detect","Find the product in each photo (Gemini)"],["cutout","Remove the background (BiRefNet)"],["listing","Write the listing (Gemini)"],["review","Ready for your review"]];
-var AIG_MAX_PHOTOS = 4, AIG_BULK_MAX = 20, AIG_AI_TIMEOUT = 120000;
+var AIG_MAX_PHOTOS = 3, AIG_BULK_MAX = 20, AIG_AI_TIMEOUT = 120000;
 var AIG_BOX = { type:"array", items:{type:"integer"}, minItems:4, maxItems:4 };
 var AIG_DETECT_SCHEMA = { type:"object", properties:{ found:{type:"boolean"}, label:{type:"string"}, box_2d:AIG_BOX, hand_or_person_overlaps:{type:"boolean"}, hands_2d:{type:"array", items:AIG_BOX} }, required:["found","label","box_2d","hand_or_person_overlaps","hands_2d"] };
 var AIG_DETECT_PROMPT = "You are preparing a product photo for an online store that sells bags, caps, belts and accessories.\n" +
   "Find the single product being sold in this photo. It is NOT a person, hand, arm, clothing being worn, book, glass, bed, sheet or any other prop.\n" +
   "Return its tight bounding box as box_2d = [ymin, xmin, ymax, xmax], normalised to 0-1000. Include the whole product: straps, handles, chains and hardware.\n" +
+  "If the product sits on, in or next to its own packaging box, include the box in box_2d too.\n" +
   "Say whether a hand or person overlaps the product. If hands, fingers or arms touch or overlap the product, return the box of each one as hands_2d (same format); otherwise an empty list.\n" +
   "Never name a brand.";
 /* photo versions: key -> [field, label]. The original is never modified. */
@@ -2175,7 +2229,9 @@ window.addEventListener("sss-ai-status", function(e){
   aiKeysRender();
   if (hadKey && st.total && !st.active) toast("All " + st.total + " Gemini keys have reached their limit. AI writing pauses until one resets; your photos and jobs are kept.", true);
   (st.switched || []).forEach(function(s){
-    var msg = "Gemini " + s.from + " hit its " + (/daily/.test(s.reason) ? "daily" : "per-minute") + " limit. Switched to " + s.to + " automatically.";
+    var msg = /^Groq/.test(s.from) ? s.from + ": " + s.reason + ". Switched to " + s.to + " automatically."
+      : /limit/.test(s.reason) ? "Gemini " + s.from + " hit its " + (/daily/.test(s.reason) ? "daily" : "per-minute") + " limit. Switched to " + s.to + " automatically."
+      : "Gemini " + s.from + ": " + s.reason + ". Switched to " + s.to + " automatically.";
     toast(msg);
     var J = AIG_RUN && AIG_LIVE[AIG_RUN.id]; if (J) aigLog(J, msg);
   });

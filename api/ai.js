@@ -6,12 +6,19 @@
    when ADMIN_EMAILS is set, an email on that list.
 
      POST /api/ai   {prompt, images?, json?, schema?} -> {text, ai}
+     POST /api/ai   {prompt, images:[photo], imageOut:true} -> {image:{mime,data}, ai}   (Gemini image model)
+
+   Text only (no photos): Groq first (GROQ_API_KEY1, 2, ...), then Gemini if every Groq key fails.
+   Photos (product finder, studio photo): Gemini keys only.
      GET  /api/ai   -> {ai}   key status only (labels like "Key 2", never a key)
 
    Environment variables (Vercel > Project > Settings > Environment Variables):
      GEMINI_API_KEY_1, _2, _3  Gemini keys, used in this order (Key 1 is the primary).
                                Also accepted: GEMINI_API_KEY (comes first), GEMINI_API_KEY2, ...
      GEMINI_MODEL              optional, e.g. gemini-3.6-flash (check AI Studio for current names)
+     GEMINI_IMAGE_MODEL        optional, default gemini-2.5-flash-image (studio photos)
+     GROQ_API_KEY1, 2, 3...    Groq keys for text writing (also GROQ_API_KEY, GROQ_API_KEY_1)
+     GROQ_MODEL                optional, default openai/gpt-oss-120b
      ADMIN_EMAILS              optional extra check, comma separated
      FIREBASE_SERVICE_ACCOUNT  the whole service-account JSON, pasted as one line
      GEMINI_API_BASE           tests only: point at a mock server instead of Google
@@ -50,16 +57,16 @@ const fingerprint = key => crypto.createHash("sha256").update(key).digest("hex")
 
 /* All configured keys in order: GEMINI_API_KEY first, then GEMINI_API_KEY_1 / GEMINI_API_KEY1, 2, 3...
    The same key under two names is used once. Returned objects hold the key for this module only. */
-export function geminiKeys(env = process.env) {
-  const found = [];
+export function geminiKeys(env = process.env, prefix = "GEMINI_API_KEY") {
+  const found = [], re = new RegExp("^" + prefix + "(?:_?(\\d{1,2}))?$");
   for (const [name, value] of Object.entries(env || {})) {
-    const m = /^GEMINI_API_KEY(?:_?(\d{1,2}))?$/.exec(name);
+    const m = re.exec(name);
     const key = String(value || "").trim();
     if (m && key) found.push({ name, order: m[1] === undefined ? 0 : +m[1], key });
   }
   found.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
   const seen = new Set();
-  return found.filter(k => !seen.has(k.key) && seen.add(k.key)).slice(0, 9)
+  return found.filter(k => !seen.has(k.key) && seen.add(k.key)).slice(0, 20)
     .map((k, i) => ({ key: k.key, name: k.name, label: "Key " + (i + 1), id: fingerprint(k.key) }));
 }
 
@@ -74,8 +81,8 @@ function stateOf(k, now = Date.now()) {
 }
 
 /* What the admin may see: labels, setting names and states. Never a key. */
-export function keyStatus(env = process.env) {
-  const now = Date.now(), keys = geminiKeys(env);
+export function keyStatus(env = process.env, prefix) {
+  const now = Date.now(), keys = geminiKeys(env, prefix);
   const list = keys.map(k => { const s = stateOf(k, now); return { label: k.label, name: k.name, status: s.status, until: s.until ? new Date(s.until).toISOString() : null, reason: s.reason || "" }; });
   const active = list.find(k => k.status === "active");
   return { active: active ? active.label : null, keys: list, total: list.length };
@@ -132,7 +139,9 @@ const sleep = ms => new Promise(s => setTimeout(s, ms));
 /* Validates the request and calls Gemini, rotating keys on quota errors.
    Returns { text, ai } where ai = { key, keyName, switched: [{from, to, reason}], active, keys, total }. Throws AiError. */
 export async function geminiGenerate(body, env = process.env) {
-  const keys = geminiKeys(env);
+  const imageOut = !!body?.imageOut;
+  /* the image model has its own quota: its limits never set a key aside for text */
+  const keys = geminiKeys(env).map(k => imageOut ? { ...k, id: k.id + ":image" } : k);
   if (!keys.length) throw new AiError(500, "upstream_error", "No Gemini API key is set on the server");
   const prompt = typeof body?.prompt === "string" ? body.prompt : "";
   if (!prompt || prompt.length > MAX_PROMPT) throw new AiError(400, "invalid_request", "Prompt missing or too long");
@@ -148,21 +157,26 @@ export async function geminiGenerate(body, env = process.env) {
     parts.push({ inline_data: { mime_type: im.mime, data: im.data } });
   }
 
-  const generationConfig = body.json ? { responseMimeType: "application/json", temperature: 0.4 } : { temperature: 0.7 };
-  if (body.json && body.schema && typeof body.schema === "object") {
+  if (imageOut && images.length !== 1) throw new AiError(400, "invalid_request", "A studio photo needs exactly one photo");
+  const generationConfig = imageOut ? { responseModalities: ["IMAGE"], imageConfig: { aspectRatio: "4:5" } }
+    : body.json ? { responseMimeType: "application/json", temperature: 0.4 } : { temperature: 0.7 };
+  if (!imageOut && body.json && body.schema && typeof body.schema === "object") {
     if (JSON.stringify(body.schema).length > MAX_SCHEMA) throw new AiError(400, "invalid_request", "Schema too large");
     generationConfig.responseJsonSchema = body.schema;
   }
 
-  const model = env.GEMINI_MODEL || "gemini-3.6-flash";
+  const model = imageOut ? (env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image") : (env.GEMINI_MODEL || "gemini-3.6-flash");
   const base = String(env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com").replace(/\/+$/, "");
   const url = base + "/v1beta/models/" + encodeURIComponent(model) + ":generateContent";
   const request = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig });
 
   const started = Date.now(), switched = [];
+  const limited = () => imageOut
+    ? new AiError(429, "image_unavailable", "Gemini studio photos are not available on these keys right now (on the free plan the image model's limit is 0: turn on billing for one key's Google project)", { key: null, switched })
+    : allLimitedError(env, switched);
   /* keys that are limited or refused wait (they are retried later); every other key is tried in order */
   const usable = keys.filter(k => stateOf(k).status === "active");
-  if (!usable.length) throw keys.every(x => stateOf(x).status === "invalid") ? new AiError(502, "key_invalid", "Every Gemini key was refused by Google. Check the keys in the server settings.", { key: null, switched, ...keyStatus(env) }) : allLimitedError(env, switched);
+  if (!usable.length) throw keys.every(x => stateOf(x).status === "invalid") ? new AiError(502, "key_invalid", "Every Gemini key was refused by Google. Check the keys in the server settings.", { key: null, switched, ...keyStatus(env) }) : limited();
   let lastKeyError = null;
   const moveOn = (k, i, reason) => {
     const next = usable[i + 1];
@@ -180,7 +194,7 @@ export async function geminiGenerate(body, env = process.env) {
     if (r.status === 429 || reason === "RESOURCE_EXHAUSTED" || /quota/i.test(String(data?.error?.message || "")) && r.status !== 400) {
       const s = markLimited(k, data);
       if (moveOn(k, i, s.reason)) continue;
-      throw lastKeyError && !keys.some(x => stateOf(x).status === "unavailable" || stateOf(x).status === "rate_limited") ? lastKeyError : allLimitedError(env, switched);
+      throw lastKeyError && !keys.some(x => stateOf(x).status === "unavailable" || stateOf(x).status === "rate_limited") ? lastKeyError : limited();
     }
     /* this key is refused (revoked, blocked, no access): set it aside for 10 minutes and use the next one */
     if (r.status === 401 || r.status === 403 || /API_KEY_INVALID|API_KEY_SERVICE_BLOCKED|PERMISSION_DENIED|UNAUTHENTICATED/.test(reason)) {
@@ -188,7 +202,7 @@ export async function geminiGenerate(body, env = process.env) {
       console.info(`[ai] ${k.label} (${k.name}) refused by Google (${r.status} ${reason})`);
       lastKeyError = new AiError(502, "key_invalid", `${k.label} (${k.name}) was refused by Google. Check that key in the server settings.`, info());
       if (moveOn(k, i, "refused by Google")) continue;
-      throw usable.length > 1 && keys.some(x => ["unavailable", "rate_limited"].includes(stateOf(x).status)) ? allLimitedError(env, switched) : lastKeyError;
+      throw usable.length > 1 && keys.some(x => ["unavailable", "rate_limited"].includes(stateOf(x).status)) ? limited() : lastKeyError;
     }
     /* Gemini overloaded even after retries: try another key before giving up */
     if (r.status >= 500) {
@@ -204,12 +218,70 @@ export async function geminiGenerate(body, env = process.env) {
     if (["SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY"].includes(cand.finishReason)) {
       throw new AiError(422, "refused", "Gemini declined this request", info());
     }
+    if (imageOut) {
+      const part = (cand.content?.parts || []).find(p => !p.thought && (p.inlineData || p.inline_data));
+      const img = part && (part.inlineData || part.inline_data);
+      if (!img || !img.data) throw new AiError(502, "empty_completion", "Gemini returned no photo", info());
+      KEY_STATE.delete(k.id);
+      return { image: { mime: img.mimeType || img.mime_type || "image/png", data: img.data }, ai: { ...info(), provider: "gemini", model } };
+    }
     const text = (cand.content?.parts || []).map(p => (p.thought ? "" : p.text || "")).join("");
     if (!text.trim()) throw new AiError(502, "empty_completion", "Gemini returned no text", info());
     KEY_STATE.delete(k.id);   /* it works: clear any old "refused" mark */
-    return { text, ai: info() };
+    return { text, ai: { ...info(), provider: "gemini", model } };
   }
-  throw allLimitedError(env, switched);
+  throw limited();
+}
+
+/* ---------- Groq: text writing ---------- */
+const groqBase = env => String(env.GROQ_API_BASE || "https://api.groq.com").replace(/\/+$/, "");
+
+/* Tries every Groq key in order; any key problem (limit, refused, server error) moves to the next key.
+   Returns { text, ai } or throws (the caller then uses Gemini). */
+export async function groqGenerate(body, env = process.env) {
+  const keys = geminiKeys(env, "GROQ_API_KEY").filter(k => stateOf(k).status === "active");
+  if (!keys.length) throw new AiError(429, "rate_limited", "No Groq key available right now");
+  const model = env.GROQ_MODEL || "openai/gpt-oss-120b";
+  const messages = [];
+  if (body.json) messages.push({ role: "system", content: "Reply with one JSON object only, no other text." +
+    (body.schema ? " It must match this JSON schema: " + JSON.stringify(body.schema) : "") });
+  messages.push({ role: "user", content: body.prompt });
+  const request = JSON.stringify({ model, messages, temperature: body.json ? 0.4 : 0.7, max_completion_tokens: 4096,
+    ...(body.json ? { response_format: { type: "json_object" } } : {}), ...(/gpt-oss/.test(model) ? { reasoning_effort: "low" } : {}) });
+  const switched = [];
+  let last = null;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    let r, data;
+    try {
+      r = await fetch(groqBase(env) + "/openai/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + k.key }, body: request, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      data = await r.json().catch(() => ({}));
+    } catch (e) { r = null; last = "could not reach Groq"; }
+    if (!r) { /* handled above */ }
+    else if (r.status === 429) { markLimited(k, null); last = "limit reached"; }
+    else if (r.status === 401 || r.status === 403) { KEY_STATE.set(k.id, { status: "invalid", until: Date.now() + 10 * 60_000, reason: "refused by Groq" }); last = "key refused"; }
+    else if (!r.ok) last = "Groq error " + r.status;
+    else {
+      const text = String(data?.choices?.[0]?.message?.content || "");
+      let ok = !!text.trim();
+      if (ok && body.json) { try { JSON.parse(text); } catch (e) { ok = false; } }
+      if (ok) return { text, ai: { provider: "groq", model, key: "Groq " + k.label, keyName: k.name, switched, ...keyStatus(env) } };
+      last = "Groq returned no usable answer";
+    }
+    console.info(`[ai] Groq ${k.label} (${k.name}): ${last}`);
+    if (keys[i + 1]) switched.push({ from: "Groq " + k.label, to: "Groq " + keys[i + 1].label, reason: last });
+  }
+  throw new AiError(502, "upstream_error", "Groq failed: " + (last || "no key worked"));
+}
+
+/* Text without photos: Groq, then Gemini. Photos and studio photos: Gemini. */
+export async function aiGenerate(body, env = process.env) {
+  const textOnly = !body?.imageOut && !(Array.isArray(body?.images) && body.images.length);
+  if (textOnly && typeof body?.prompt === "string" && body.prompt && body.prompt.length <= MAX_PROMPT && geminiKeys(env, "GROQ_API_KEY").length) {
+    try { return await groqGenerate(body, env); }
+    catch (e) { console.info(`[ai] Groq unavailable (${e.message}), writing with Gemini instead`); }
+  }
+  return geminiGenerate(body, env);
 }
 
 function initAdmin() {
@@ -251,7 +323,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    return res.status(200).json(await geminiGenerate(body));
+    return res.status(200).json(await aiGenerate(body));
   } catch (e) {
     if (e instanceof AiError) return res.status(e.status).json(errorBody(e));
     return res.status(500).json({ code: "upstream_error", message: "Unexpected server error" });

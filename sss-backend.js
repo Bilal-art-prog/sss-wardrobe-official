@@ -208,12 +208,13 @@
       return fetch("/api/ai", {
         method: "POST", signal: opts.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + x[0] },
-        body: JSON.stringify({ prompt: prompt, images: x[1], json: !!opts._json, schema: opts._json && opts.schema ? opts.schema : undefined })
+        body: JSON.stringify({ prompt: prompt, images: x[1], json: !!opts._json, schema: opts._json && opts.schema ? opts.schema : undefined, imageOut: !!opts._imageOut || undefined })
       });
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (b) {
-        if (b.ai) aiStatusEvent(b.ai);
-        if (r.ok && b.text) return { text: b.text, truncated: false, modelTierApplied: "default" };
+        if (b.ai && b.ai.total) aiStatusEvent(b.ai);
+        if (r.ok && opts._imageOut && b.image && b.image.data) return { image: b64ToBlob(b.image.data, b.image.mime || "image/png"), ai: b.ai };
+        if (r.ok && b.text) return { text: b.text, truncated: false, modelTierApplied: "default", ai: b.ai };
         var code = b.code || (r.status === 401 || r.status === 403 ? "not_granted" : r.status === 429 ? "rate_limited" : "upstream_error");
         throw { code: code, message: b.message || ("HTTP " + r.status) };
       });
@@ -237,6 +238,8 @@
     return auth.currentUser.getIdToken().then(function (t) { return fetch("/api/ai", { headers: { Authorization: "Bearer " + t } }); })
       .then(function (r) { return r.ok ? r.json() : null; }).then(function (b) { if (b && b.ai) aiStatusEvent(b.ai); return b ? b.ai : null; }, function () { return null; });
   };
+  /* one photo -> a clean studio photo of the product on white (Gemini image model). Resolves to a Blob. */
+  sample.studio = function (photo, prompt, opts) { var o = Object.assign({}, opts || {}, { images: [photo], _imageOut: true }); return ask(prompt, o).then(function (r) { return r.image; }); };
   sample.json = function (input, opts) { var o = Object.assign({}, opts || {}, { _json: true }); return ask(input, o).then(function (r) { return parseJSON(r.text); }); };
   sample.limits = function () { return Promise.resolve({ maxPromptBytes: 262144, images: { maxCount: 3, maxInputBytes: 20 * 1024 * 1024, mediaTypes: ["image/jpeg", "image/png", "image/webp"] } }); };
 
