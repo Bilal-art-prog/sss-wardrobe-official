@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Admins carry the custom claim admin:true (set with scripts/set-admin.mjs).
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+    function isText(v, max) {
+      return v is string && v.size() <= max;
+    }
+    // The exact shape of an order placed at checkout.
+    function validOrder(d, id) {
+      return d.keys().hasAll(['no', 'at', 'status', 'name', 'phone', 'city', 'area', 'address', 'note', 'method', 'paid', 'codDue', 'total', 'senderName', 'senderPhone', 'items', 'screenshot'])
+          && d.keys().hasOnly(['no', 'at', 'status', 'name', 'phone', 'city', 'area', 'address', 'note', 'method', 'paid', 'codDue', 'total', 'senderName', 'senderPhone', 'items', 'screenshot'])
+          && d.no == id
+          && d.status == 'payment-to-verify'
+          && isText(d.at, 40)
+          && isText(d.name, 200) && d.name.size() > 0
+          && isText(d.phone, 30)
+          && isText(d.city, 120)
+          && isText(d.area, 300)
+          && isText(d.address, 1000)
+          && isText(d.note, 2000)
+          // sender details are optional: empty, or short text
+          && isText(d.senderName, 120)
+          && isText(d.senderPhone, 20)
+          && d.method in ['cod', 'easypaisa', 'jazzcash', 'bank']
+          && d.paid is number && d.paid >= 0
+          && d.codDue is number && d.codDue >= 0
+          && d.total is number && d.total > 0
+          && d.items is list && d.items.size() > 0 && d.items.size() <= 50
+          && (d.screenshot == null || (d.screenshot is string && d.screenshot.matches('^[0-9a-f]{32}$')));
+    }
+    // Products and store settings: everyone can read, only admins can change.
+    match /products/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /settings/{id} { allow read: if true; allow write: if isAdmin(); }
+    // AI Product Generator jobs (status, stages, photo references, draft listing): admins only.
+    match /aiJobs/{id} { allow read, write: if isAdmin(); }
+    // Orders: customers can place a new order; only admins can read or change orders.
+    match /orders/{id} {
+      allow read, update, delete: if isAdmin();
+      allow create: if validOrder(request.resource.data, id);
+    }
+  }
+}

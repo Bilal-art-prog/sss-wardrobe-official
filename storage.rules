@@ -1,0 +1,25 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Admins carry the custom claim admin:true (set with scripts/set-admin.mjs).
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+    function validId(id) {
+      return id.matches('^[0-9a-f]{32}$');
+    }
+    match /assets/{id} {
+      // A file can be opened by its secret ID, but nobody can list the folder.
+      allow get: if true;
+      allow list: if isAdmin();
+      // Admins upload product photos and videos (up to 20 MB).
+      // Customers upload one payment screenshot: PNG, JPG or WebP only, up to 8 MB.
+      // SVG is deliberately excluded because it can contain scripts.
+      allow create: if validId(id)
+                    && ((isAdmin() && request.resource.size < 20 * 1024 * 1024)
+                        || (request.resource.size < 8 * 1024 * 1024
+                            && request.resource.contentType.matches('image/(png|jpeg|webp)')));
+      allow update, delete: if isAdmin();
+    }
+  }
+}
