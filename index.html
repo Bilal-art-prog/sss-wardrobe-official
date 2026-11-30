@@ -346,19 +346,15 @@ section{padding:clamp(80px,9vw,128px) 0;position:relative}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:26px 20px;perspective:1600px}
 .card{position:relative;display:flex;flex-direction:column;animation:cardIn .8s var(--ease) both}
 @keyframes cardIn{from{opacity:.001;transform:translateY(30px)}}
-.media{position:relative;aspect-ratio:4/5;cursor:pointer;background:var(--raise);border:none;padding:0;display:block;width:100%;overflow:hidden;border-radius:999px 999px 30px 30px;transition:transform .6s var(--ease),box-shadow .6s var(--ease)}
-.card:hover .media{transform:translateY(-8px);box-shadow:var(--card-shadow)}
-.media .stack{position:absolute;inset:0;transition:transform .5s var(--ease)}
-.media .stack img,.media .alt{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.media{position:relative;aspect-ratio:4/5;cursor:pointer;background:var(--raise);border:none;padding:0;display:block;width:100%;overflow:hidden;border-radius:999px 999px 30px 30px;transition:transform .7s var(--ease),box-shadow .7s var(--ease)}
+/* hover: the same smooth lift and slow photo zoom as the For her / For him / Unisex tiles */
+.card:hover .media{transform:translateY(-10px);box-shadow:var(--card-shadow)}
+.media .stack{position:absolute;inset:0;transition:transform 1.2s var(--ease)}
+.card:hover .media .stack{transform:scale(1.06)}
+.media .stack img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .media .stack img{transition:opacity .7s var(--ease),transform .7s var(--ease),filter .7s var(--ease)}
 .media .stack img.enter{opacity:0;transform:perspective(700px) rotateY(18deg) scale(.94);filter:blur(6px)}
 .media .stack img.leave{opacity:0;transform:perspective(700px) rotateY(-18deg) scale(.94);filter:blur(6px)}
-.media .alt{opacity:0;transform:scale(1.04);transition:opacity .7s var(--ease),transform .9s var(--ease);pointer-events:none}
-.card:hover .media .alt{opacity:1;transform:scale(1)}
-.media .glare{position:absolute;inset:0;background:radial-gradient(circle at var(--gx,50%) var(--gy,30%),rgba(255,240,220,.22),transparent 45%);opacity:0;transition:opacity .4s;pointer-events:none}
-.card:hover .glare{opacity:1}
-.media .view{position:absolute;left:50%;bottom:16px;translate:-50% 0;height:40px;padding:0 18px;border-radius:999px;background:var(--glass);backdrop-filter:blur(10px);border:1px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:600;white-space:nowrap;opacity:0;transform:translateY(14px);transition:opacity .45s var(--ease),transform .55s var(--ease)}
-.card:hover .media .view{opacity:1;transform:none}
 .tags{position:absolute;top:18px;left:18px;right:18px;display:flex;justify-content:space-between;z-index:2;pointer-events:none}
 .tags .tag:first-child{margin-top:42px}
 .tag{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;font-weight:600;padding:5px 11px;border-radius:999px;background:var(--glass);backdrop-filter:blur(8px);border:1px solid var(--line);color:var(--text)}
@@ -850,7 +846,6 @@ footer{background:var(--band);color:var(--band-text);padding:72px 0 28px}
   .card h3{font-size:18px}
   .card .price{font-size:18px}
   .add{height:42px;font-size:13px;padding:0 12px}
-  .media .view{display:none}
   .seg button{padding:0 14px;font-size:13.5px}
   .chips{flex-wrap:nowrap;overflow-x:auto;justify-content:flex-start;padding-bottom:4px;scrollbar-width:none}
   .chip{flex:none}
@@ -1440,7 +1435,7 @@ function swatchesHTML(p, scope){
 function cardHTML(p, i){
   return '<article class="card'+(stockOf(p) <= 0 ? ' soldout' : '')+'" data-id="'+p.id+'" style="animation-delay:'+(Math.min(i,8)*60)+'ms">' +
     '<div class="tags">' + (stockOf(p) <= 0 ? '<span class="tag out">Sold out</span>' : p.tag ? '<span class="tag">'+esc(p.tag)+'</span>' : '<span></span>') + (p.was ? '<span class="tag sale">−'+off(p)+'%</span>' : '') + '</div>' +
-    '<button class="media" data-open="'+p.id+'" aria-label="View '+esc(p.name)+'"><span class="stack"><img src="'+pic(p,state.sel[p.id])+'" alt="'+esc(p.alt || (p.name+' in '+COLORS[state.sel[p.id]].name))+'"></span><img class="alt" src="'+pic(p,state.sel[p.id],520,"angle")+'" alt=""><span class="glare"></span><span class="view">View details</span></button>' +
+    '<button class="media" data-open="'+p.id+'" aria-label="View '+esc(p.name)+'"><span class="stack"><img src="'+pic(p,state.sel[p.id])+'" alt="'+esc(p.alt || (p.name+' in '+COLORS[state.sel[p.id]].name))+'"></span></button>' +
     '<div class="info"><span class="cat-l">'+GLABEL[p.g]+' · '+p.cat+'</span><h3 data-open="'+p.id+'">'+esc(p.name)+'</h3>' +
     '<p class="ldesc">'+esc(p.desc||"")+'</p>' +
     '<div class="row">'+priceHTML(p)+swatchesHTML(p,"card")+'</div>' +
@@ -1466,20 +1461,6 @@ function renderGrid(){
   var list = filtered(), all = PRODUCTS.filter(function(p){ return state.g==="all" || p.g===state.g; }).length;
   $("#grid").innerHTML = list.length ? list.map(cardHTML).join("") : '<p class="empty-grid">New pieces are on their way.</p>';
   $("#viewAll").firstChild.textContent = "View all " + all + " pieces ";
-  bindTilt($("#grid"));
-}
-function bindTilt(root){
-  if (reduce) return;
-  $$(".media", root).forEach(function(m){
-    var st = m.querySelector(".stack"), alt = m.querySelector(".alt");
-    m.addEventListener("pointermove", function(e){
-      var r = m.getBoundingClientRect(), x = (e.clientX-r.left)/r.width, y = (e.clientY-r.top)/r.height;
-      var tf = "perspective(800px) rotateY("+((x-.5)*12)+"deg) rotateX("+((.5-y)*9)+"deg) scale(1.05)";
-      st.style.transform = tf; if (alt) alt.style.transform = tf;
-      m.style.setProperty("--gx", (x*100)+"%"); m.style.setProperty("--gy", (y*100)+"%");
-    });
-    m.addEventListener("pointerleave", function(){ st.style.transform = ""; if (alt) alt.style.transform = ""; });
-  });
 }
 function placePill(){
   var seg = $("#seg"); if (!seg) return; var b = seg.querySelector('[aria-pressed="true"]'), p = seg.querySelector(".pill");
@@ -1588,7 +1569,6 @@ function renderCollection(keepFilters){
   var list = sortL(PRODUCTS.filter(function(p){ return matchL(p); })), shown = list.slice(0, L.shown);
   var g = $("#cgrid"); g.classList.toggle("list", L.layout==="list");
   g.innerHTML = shown.length ? shown.map(cardHTML).join("") : '<div class="empty-grid"><p style="font-family:var(--display);font-size:26px;color:var(--text);margin:0 0 8px">Nothing matches these filters</p><p style="margin:0 0 18px">Try removing a filter or searching for something else.</p><button class="btn" data-clearall>Clear all filters</button></div>';
-  bindTilt(g);
   $("#countL").textContent = list.length + (list.length===1 ? " piece" : " pieces");
   var ac = activeChips();
   $("#activeF").innerHTML = ac.map(function(a){ return '<button class="af" data-rmf="'+esc(a[0])+'">'+esc(a[1])+'<i aria-hidden="true">×</i></button>'; }).join("") + (ac.length > 1 ? '<button class="linkbtn" data-clearall>Clear all</button>' : '');
@@ -1702,7 +1682,7 @@ function openPDP(id, fromCard){
     '<div class="wrap related"><div class="sec-head"><div><div class="eyebrow">You may also like</div><h2 style="font-size:clamp(28px,3.4vw,44px)">More '+(p.g==="unisex"?"for everyone":GLABEL[p.g].toLowerCase())+'.</h2></div></div><div class="grid" id="relGrid">'+related.map(cardHTML).join("")+'</div></div>' +
     '<div style="height:60px"></div>' +
     '<div class="sticky-buy"><div class="prices">'+(p.was?'<span class="was">'+rs(p.was)+'</span>':'')+'<span class="price">'+rs(p.price)+'</span></div><button class="btn btn-chrome" data-pdadd>Add to cart</button></div>';
-  renderThumbs(); setTab("desc"); renderReviews(); updateAsk(); renderCart(); bindTilt($("#relGrid")); bindStage(); applySEO(p);
+  renderThumbs(); setTab("desc"); renderReviews(); updateAsk(); renderCart(); bindStage(); applySEO(p);
   var pdp = $("#pdp"); pdp.scrollTop = 0; pdp.classList.add("on"); document.body.classList.add("lock");
   try { if (location.hash !== "#product-"+id.toLowerCase()) history.pushState({sss:1}, "", "#product-"+id.toLowerCase().replace(/[^a-z0-9-]/g,"-")); } catch(e){}
   setTimeout(function(){ var b = $("#pdp [data-goback]"); if (b) b.focus({preventScroll:true}); }, 80);
@@ -2050,7 +2030,6 @@ document.addEventListener("click", function(e){
     var p = byId(d.id); state.sel[d.id] = d.color;
     $$('.sw[data-id="'+d.id+'"]').forEach(function(s){ s.setAttribute("aria-pressed", String(s.dataset.color===d.color)); });
     $$('.card[data-id="'+d.id+'"] .stack').forEach(function(st){ swap(st, pic(p, d.color), p.name+" in "+COLORS[d.color].name); });
-    $$('.card[data-id="'+d.id+'"] .alt').forEach(function(a){ a.src = pic(p, d.color, 520, "angle"); });
     if (state.pdp === d.id){ $("#pdCol").textContent = COLORS[d.color].name; showMain(); renderThumbs(); updateAsk(); }
     return;
   }
@@ -2111,7 +2090,7 @@ function toggleMode(){
 }
 function refreshImages(){
   $$("img[data-render]").forEach(function(img){ var a = img.dataset.render.split(":"); img.src = render(a[0], a[1], 760); });
-  $$(".card").forEach(function(c){ var p = byId(c.dataset.id); if (!p) return; swap(c.querySelector(".stack"), pic(p, state.sel[p.id]), p.name); var a = c.querySelector(".alt"); if (a) a.src = pic(p, state.sel[p.id], 520, "angle"); });
+  $$(".card").forEach(function(c){ var p = byId(c.dataset.id); if (!p) return; swap(c.querySelector(".stack"), pic(p, state.sel[p.id]), p.name); });
   renderReels(); renderCart();
   if (state.pdp){ showMain(); renderThumbs(); }
 }
