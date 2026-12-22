@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/
+Disallow: /dashboard
+Disallow: /api/
+Disallow: /__local/
+
+Sitemap: https://ssswardrobeofficial.vercel.app/sitemap.xml
